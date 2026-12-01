@@ -7,11 +7,6 @@ const smoothstep = (e0: number, e1: number, x: number) => {
   return t * t * (3 - 2 * t);
 };
 
-/** The sun sprite: bigger and brighter with a higher UV index. */
-export function sunGlow(uv: number): { scale: number; opacity: number } {
-  return { scale: 4 + uv * 0.9, opacity: Math.min(1, 0.35 + uv * 0.06) };
-}
-
 /** Share of the steam the power plants give off, from the energy setting (0–100 %). */
 export function steamRate(energy: number): number {
   return clamp01(energy / 100);

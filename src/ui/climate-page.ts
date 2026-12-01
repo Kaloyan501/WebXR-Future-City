@@ -66,9 +66,9 @@ export interface FreeArea {
 
 export interface ClimatePage {
   store: Store;
-  /** Weather and water on the 3D city; add it to the model's world group so it scales in VR. */
+  /** Weather on the 3D city; add it to the model's world group so it scales in VR. */
   weather: THREE.Group;
-  /** Sea level (coastline) and reservoirs; Kaloyan's sea-level control calls setSeaLevel. */
+  /** Lakes and reservoirs in the placed models, driven by "Налична вода". */
   water: WaterSystem;
   /** Call every frame from the render loop (also runs in VR). */
   update(dt: number): void;
@@ -171,10 +171,10 @@ export function mountClimatePage(opts: {
   // so it stays in step on the desktop and keeps running inside VR.
   const sky = createSky(bg);
   const weather3d = createWeather3D();
-  const water = createWaterSystem();
   const effects = new THREE.Group();
   effects.name = 'climate-effects';
-  effects.add(weather3d.group, water.group);
+  effects.add(weather3d.group);
+  const water = createWaterSystem(effects);
   const applyLook = (v: ClimateLook) => {
     sky.apply(v);
     const vis = visualsFor(v);
@@ -188,7 +188,6 @@ export function mountClimatePage(opts: {
       cloudiness: Math.min(1, Math.max(0, (v.humidity - 35) / 50)),
       cloudColor: vis.cloudColor,
       smog: vis.smog,
-      uv: v.uv,
       energy: v.energy,
     });
     water.setAvailability(v.water);

@@ -1,8 +1,8 @@
-// Climate effects on the 3D city: rain, snow, clouds, wind streaks, smog, the sun and steam from the
+// Climate effects on the 3D city: rain, snow, clouds, wind streaks, smog and steam from the
 // power plants. The group lives inside the model's `world`, so everything scales with the plate in VR.
 import * as THREE from 'three';
 import { GRID } from './city';
-import { CLOUD_EDGE, cloudEdgeFade, steamRate, sunGlow, windStreaks } from '../climate/scene3d.ts';
+import { CLOUD_EDGE, cloudEdgeFade, steamRate, windStreaks } from '../climate/scene3d.ts';
 
 export interface WeatherTargets {
   /** 0..1 */
@@ -18,8 +18,6 @@ export interface WeatherTargets {
   cloudColor: string;
   /** 0..1, smog strength. */
   smog: number;
-  /** 0..11 */
-  uv: number;
   /** 0..100 */
   energy: number;
 }
@@ -42,7 +40,6 @@ const MAX_STREAKS = 80;
 const CLOUDS = 5;
 const STEAM_PER_PLANT = 28;
 const MAX_PLANTS = 24;
-const SUN_POS = new THREE.Vector3(9, 11, -14); // upper right of the desktop view, behind the model in VR
 
 const rand = (a: number, b: number) => a + Math.random() * (b - a);
 
@@ -57,22 +54,6 @@ function dotTexture(): THREE.Texture {
   grad.addColorStop(1, 'rgba(255,255,255,0)');
   g.fillStyle = grad;
   g.fillRect(0, 0, 64, 64);
-  return new THREE.CanvasTexture(c);
-}
-
-/** The sun: a bright core with a wide warm halo, drawn additively so it glows. */
-function sunTexture(): THREE.Texture {
-  const c = document.createElement('canvas');
-  c.width = c.height = 256;
-  const g = c.getContext('2d')!;
-  const grad = g.createRadialGradient(128, 128, 0, 128, 128, 128);
-  grad.addColorStop(0, 'rgba(255,252,235,1)');
-  grad.addColorStop(0.18, 'rgba(255,244,200,1)');
-  grad.addColorStop(0.3, 'rgba(255,226,150,0.55)');
-  grad.addColorStop(0.6, 'rgba(255,205,120,0.18)');
-  grad.addColorStop(1, 'rgba(255,200,120,0)');
-  g.fillStyle = grad;
-  g.fillRect(0, 0, 256, 256);
   return new THREE.CanvasTexture(c);
 }
 
@@ -159,13 +140,9 @@ export function createWeather3D(): Weather3D {
     clouds.push({ g, speed: rand(0.7, 1.3), amount: 0 });
   }
 
-  // Sun: grows and brightens with the UV index.
-  const sun = new THREE.Sprite(new THREE.SpriteMaterial({ map: sunTexture(), blending: THREE.AdditiveBlending, transparent: true, depthWrite: false }));
-  sun.position.copy(SUN_POS);
+  group.add(rain, snow.obj, smog.obj, steam.obj, streaks);
 
-  group.add(rain, snow.obj, smog.obj, steam.obj, streaks, sun);
-
-  let target: WeatherTargets = { rain: 0, snow: 0, windX: 0, windZ: 0, windSpeed: 0, cloudiness: 0, cloudColor: '#ffffff', smog: 0, uv: 5, energy: 60 };
+  let target: WeatherTargets = { rain: 0, snow: 0, windX: 0, windZ: 0, windSpeed: 0, cloudiness: 0, cloudColor: '#ffffff', smog: 0, energy: 60 };
   let rainCount = 0;
   let snowCount = 0;
   let emitters: THREE.Vector3[] = [];
@@ -240,10 +217,12 @@ export function createWeather3D(): Weather3D {
         rainPos[o + 2] += dz * 3 * dt;
         rainPos[o + 1] -= fall;
         wrap(rainPos, o);
-        // The top of the streak follows the (possibly wrapped) bottom, leaning against the wind.
-        rainPos[o + 3] = rainPos[o] - dx * 0.08;
+        // The streak is the drop's own path over the last moment, so it always points where the drop
+        // goes (with the wind), however strong. The top follows the (possibly wrapped) bottom.
+        const back = 0.7 / rainSpeed[i];
+        rainPos[o + 3] = rainPos[o] - dx * 3 * back;
         rainPos[o + 4] = rainPos[o + 1] + 0.7;
-        rainPos[o + 5] = rainPos[o + 2] - dz * 0.08;
+        rainPos[o + 5] = rainPos[o + 2] - dz * 3 * back;
         if (rainPos[o + 1] < GROUND) spawnRain(i, false);
       }
       for (let i = 0; i < snowCount; i++) {
@@ -298,11 +277,6 @@ export function createWeather3D(): Weather3D {
         c.g.scale.setScalar(Math.max(s, 0.001));
         c.g.visible = s > 0.01;
       });
-
-      // Sun: size and brightness from the UV index, dimmed by smog.
-      const glow = sunGlow(target.uv);
-      sun.scale.setScalar(glow.scale);
-      sun.material.opacity = glow.opacity * (1 - 0.5 * target.smog);
 
       // Steam from the power plants: more energy, more steam.
       emitterClock += dt;

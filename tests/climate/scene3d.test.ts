@@ -1,12 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cloudEdgeFade, steamRate, sunGlow, windStreaks } from '../../src/climate/scene3d.ts';
-
-test('a higher UV index means a bigger, brighter sun', () => {
-  assert.ok(sunGlow(10).scale > sunGlow(2).scale);
-  assert.ok(sunGlow(10).opacity > sunGlow(2).opacity);
-  assert.ok(sunGlow(11).opacity <= 1);
-});
+import { cloudEdgeFade, steamRate, windStreaks } from '../../src/climate/scene3d.ts';
 
 test('steam follows the energy the plants produce', () => {
   assert.equal(steamRate(0), 0);
