@@ -1,7 +1,7 @@
-// Град 2100 page on top of the 3D city: top bar with section links and bar toggles, the scrolling
-// section column (left), the settings panel (right), the live sky behind the city, rain and snow in
-// front of it, and the climate weather on the 3D scene itself. Kaloyan's existing controls
-// (#title, #layers, #scenario, #card) are moved into this layout, never recreated, so initDomUI keeps working.
+// Град 2100 page on top of the 3D city: a rail of section buttons with one section sheet (left), the
+// settings panel (right), the live sky behind the city, rain and snow in front of it, and the climate
+// weather on the 3D scene itself. Kaloyan's existing controls (#layers, #scenario, #card) are moved
+// into this layout, never recreated, so initDomUI keeps working.
 import './climate.css';
 import * as THREE from 'three';
 import climateScenarios from '../../content/climate-scenarios.json';
@@ -18,7 +18,7 @@ import type { MealsData } from '../climate/menu.ts';
 import { createStore, DEFAULT_STATE, type Store } from '../climate/state.ts';
 import type { Scenario } from '../climate/scenarios.ts';
 import { visualsFor } from '../climate/visuals.ts';
-import { createTween } from '../climate/tween.ts';
+import { createTween, pumpTweens } from '../climate/tween.ts';
 import { weatherLook } from '../climate/weatherLook.ts';
 import { applyWeather } from '../scene/weather.ts';
 import { createWeather3D } from '../scene/weather3d.ts';
@@ -32,17 +32,24 @@ import { mountProductionSection } from './sections/production.ts';
 import { mountLifestyleSection } from './sections/lifestyle.ts';
 import { mountMenuSection } from './sections/menu.ts';
 import { setupPresentation } from './presentation.ts';
-import { ClimateVrMenu } from './vr-climate-menu.ts';
 import { createSky, lookOf, type ClimateLook } from './sky.ts';
 
-const SECTIONS: { id: string; title: string }[] = [
-  { id: 'city', title: 'Градът' },
-  { id: 'production', title: 'География и производство' },
-  { id: 'biology', title: 'Биология' },
-  { id: 'foods', title: 'Храни' },
-  { id: 'menu', title: 'Дневно меню' },
-  { id: 'numbers', title: 'Храната в числа' },
-  { id: 'lifestyle', title: 'Начин на живот' },
+// icon: inner markup of a 24×24 stroke icon (stroke/fill come from the wrapping <svg>).
+const SECTIONS: { id: string; title: string; icon: string }[] = [
+  // Buildings.
+  { id: 'city', title: 'Градът', icon: '<path d="M3 21h18M5 21V9l5-3v15M10 21V3l9 4v14M13.5 10h2M13.5 14h2M13.5 18h2M7 13h.5M7 17h.5"/>' },
+  // Mountains and sun: terrain, where things are grown.
+  { id: 'production', title: 'География и производство', icon: '<path d="M2 20 9 8l4 6 3-4 6 10z"/><circle cx="17" cy="5" r="2"/>' },
+  // Leaf.
+  { id: 'biology', title: 'Биология', icon: '<path d="M20 4C11 4 5 9 5 16c0 1.4.3 2.7 1 4 8 0 14-6 14-16z"/><path d="M6 20c3-5 6-8 10-11"/>' },
+  // Apple.
+  { id: 'foods', title: 'Храни', icon: '<path d="M12 7.5C10 6 5 6 5 12s3 9 5 9c1 0 1.3-.5 2-.5s1 .5 2 .5c2 0 5-3 5-9s-5-6-7-4.5z"/><path d="M12 7.5c0-2 1-3.5 3-4.5"/>' },
+  // Fork and knife.
+  { id: 'menu', title: 'Дневно меню', icon: '<path d="M7 3v18M4.5 3v5a2.5 2.5 0 0 0 5 0V3M17 21V3c-2 1.5-3 4.5-3 9h3"/>' },
+  // Bar chart.
+  { id: 'numbers', title: 'Храната в числа', icon: '<path d="M4 20h16M7 16v-4M12 16V6M17 16v-7"/>' },
+  // Heart with a pulse line: health and daily life.
+  { id: 'lifestyle', title: 'Начин на живот', icon: '<path d="M20.8 8.6A5 5 0 0 0 12 6a5 5 0 0 0-8.8 2.6C2.6 13 7 17 12 20.5c5-3.5 9.4-7.5 8.8-11.9z"/><path d="M3.5 12.5H8l2-3 3 6 2-3h5"/>' },
 ];
 
 // three.js writes these into its VR/AR buttons; the site is in Bulgarian.
@@ -74,9 +81,15 @@ export interface ClimatePage {
   update(dt: number): void;
   /** Presentation mode asks for the city to turn slowly (true) or stop (false). */
   onRotate(fn: (on: boolean) => void): void;
-  /** Climate panel for the VR controller menu. */
-  vrMenu: ClimateVrMenu;
-  /** The part of the window not covered by the top bar and the two side bars, in CSS pixels. */
+  /** Pieces the VR plinth UI mirrors: the section list with icons, the two menus, the cog icon. */
+  sections: typeof SECTIONS;
+  strokeAttrs: string;
+  cogIcon: string;
+  content: HTMLElement;
+  panel: HTMLElement;
+  /** Switches the left menu to a section (same as its rail button). */
+  showSection(id: string): void;
+  /** The part of the window not covered by the two side bars, in CSS pixels. */
   freeArea(): FreeArea;
 }
 
@@ -97,26 +110,43 @@ export function mountClimatePage(opts: {
   const store = createStore(DEFAULT_STATE);
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const body = document.body;
-  const canvas = opts.renderer.domElement;
 
   // Sky colour behind the transparent 3D canvas.
   const bg = el('div', { id: 'bg', 'aria-hidden': 'true' });
   body.prepend(bg);
 
-  // Top bar: the existing title, the section links, the two bar toggles.
-  const topnav = el('header', { class: 'topnav' });
-  const brand = el('a', { class: 'brand', href: '#city' });
-  const title = document.querySelector<HTMLElement>('#title');
-  if (title) brand.append(title);
-  const nav = el('nav', { 'aria-label': 'Раздели' });
-  for (const s of SECTIONS) nav.append(el('a', { href: `#${s.id}` }, s.title));
-  // Each toggle sits on the side of the bar it controls.
-  const sectionsToggle = el('button', { type: 'button', class: 'bar-toggle', 'aria-pressed': 'true', 'aria-controls': 'content' }, 'Раздели');
-  const settingsToggle = el('button', { type: 'button', class: 'bar-toggle', 'aria-pressed': 'true', 'aria-controls': 'panel' }, 'Настройки');
+  // No top bar: sections are picked from the rail, Представяне sits with the VR/AR buttons, and
+  // Kaloyan's #title stays in the (hidden) #hud so initDomUI can still fill it.
+  // Round handles riding on the inner edge of each side bar and parking at the screen edge when it
+  // is hidden. Left: one per section (shows only that sheet). Right: settings cog.
+  const roundButton = (cls: string, controls: string, label: string, icon: string, svgAttrs = '') => {
+    const b = el('button', {
+      type: 'button',
+      class: `bar-toggle ${cls}`,
+      'aria-pressed': 'false',
+      'aria-controls': controls,
+      'aria-label': label,
+      'data-label': label,
+    });
+    b.innerHTML = `<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" ${svgAttrs}>${icon}</svg>`;
+    return b;
+  };
+  const STROKE = 'fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"';
+  const rail = el('nav', { class: 'section-rail', 'aria-label': 'Раздели' });
+  const railButtons = new Map<string, HTMLButtonElement>();
+  for (const s of SECTIONS) {
+    const b = roundButton('rail-button', s.id, s.title, s.icon, STROKE);
+    b.dataset.section = s.id;
+    railButtons.set(s.id, b);
+    rail.append(b);
+  }
+  const COG =
+    '<path fill="currentColor" fill-rule="evenodd" d="M10.3 2h3.4l.5 2.6a7.8 7.8 0 0 1 1.9 1.1l2.5-.9 1.7 2.9-2 1.7a7.9 7.9 0 0 1 0 2.2l2 1.7-1.7 2.9-2.5-.9a7.8 7.8 0 0 1-1.9 1.1l-.5 2.6h-3.4l-.5-2.6a7.8 7.8 0 0 1-1.9-1.1l-2.5.9-1.7-2.9 2-1.7a7.9 7.9 0 0 1 0-2.2l-2-1.7 1.7-2.9 2.5.9a7.8 7.8 0 0 1 1.9-1.1zM12 8.6a3.4 3.4 0 1 0 0 6.8 3.4 3.4 0 0 0 0-6.8z"/>';
+  const settingsToggle = roundButton('bar-toggle-right', 'panel', 'Настройки', COG);
+  settingsToggle.setAttribute('aria-pressed', 'true');
   const presentButton = el('button', { type: 'button', class: 'button present-button', 'aria-pressed': 'false' }, 'Представяне');
-  topnav.append(sectionsToggle, brand, nav, presentButton, settingsToggle);
 
-  // Left: the scrolling section sheets.
+  // Left: the section sheets, one shown at a time (picked from the rail or the top-bar links).
   const content = el('main', { id: 'content' });
   for (const s of SECTIONS) {
     content.append(el('section', { id: s.id, class: 'sheet', 'aria-labelledby': `${s.id}-title` }));
@@ -125,7 +155,7 @@ export function mountClimatePage(opts: {
   // Right: the settings panel, with Kaloyan's layer buttons and sea-level slider as a "Карта" group.
   const panel = el('aside', { id: 'panel', 'aria-label': 'Настройки' });
   const dialog = el('dialog', { id: 'scenario-dialog', 'aria-labelledby': 'scenario-dialog-title' });
-  body.append(topnav, content, panel, dialog);
+  body.append(content, panel, rail, settingsToggle, dialog);
   mountPanel(panel, store, scenarios);
 
   const mapGroup = el('fieldset', { class: 'panel-group' });
@@ -220,6 +250,7 @@ export function mountClimatePage(opts: {
     const run = queued;
     queued = [];
     for (const cb of run) cb(clock);
+    pumpTweens(performance.now());
     weather3d.update(dt);
     water.update(dt);
   };
@@ -232,55 +263,76 @@ export function mountClimatePage(opts: {
     window.dispatchEvent(new Event('resize'));
     if (performance.now() < slideUntil) requestAnimationFrame(followSlide);
   };
-  const toggleFor = { 'hide-sections': sectionsToggle, 'hide-settings': settingsToggle } as const;
+  // Which sheet the left column shows. The rail button for it is "pressed" while the column is open.
+  const isSection = (id: string) => railButtons.has(id);
+  let current = isSection(location.hash.slice(1)) ? location.hash.slice(1) : SECTIONS[0].id;
+  const syncPressed = () => {
+    const open = !body.classList.contains('hide-sections');
+    for (const [id, b] of railButtons) b.setAttribute('aria-pressed', String(open && id === current));
+  };
   /** Shows or hides one side bar; returns whether it was hidden before. */
-  const setBar = (cls: keyof typeof toggleFor, hidden: boolean): boolean => {
+  const setBar = (cls: 'hide-sections' | 'hide-settings', hidden: boolean): boolean => {
     const was = body.classList.contains(cls);
     if (was === hidden) return was;
     body.classList.toggle(cls, hidden);
-    toggleFor[cls].setAttribute('aria-pressed', String(!hidden));
+    if (cls === 'hide-settings') settingsToggle.setAttribute('aria-pressed', String(!hidden));
+    else syncPressed();
     const running = performance.now() < slideUntil;
     slideUntil = performance.now() + (reducedMotion ? 0 : SLIDE_MS);
     if (!running) followSlide();
     return was;
   };
-  sectionsToggle.addEventListener('click', () => setBar('hide-sections', !body.classList.contains('hide-sections')));
+  const showSection = (id: string) => {
+    current = id;
+    for (const sheet of content.querySelectorAll<HTMLElement>('.sheet')) sheet.hidden = sheet.id !== id;
+    if (location.hash !== `#${id}`) history.replaceState(null, '', `#${id}`);
+    content.scrollTop = 0;
+    setBar('hide-sections', false);
+    syncPressed();
+  };
+  // Rail: another section switches to it; the current one closes (or reopens) the column.
+  rail.addEventListener('click', (e) => {
+    const id = (e.target as Element).closest<HTMLButtonElement>('.rail-button')?.dataset.section;
+    if (!id) return;
+    if (id === current) setBar('hide-sections', !body.classList.contains('hide-sections'));
+    else showSection(id);
+  });
+  // In-page links to a section ("go to menu" in Храни) switches instead of scrolling.
+  document.addEventListener('click', (e) => {
+    const a = (e.target as Element).closest<HTMLAnchorElement>('a[href^="#"]');
+    const id = a?.hash.slice(1);
+    if (!a || !id || !isSection(id)) return;
+    e.preventDefault();
+    showSection(id);
+  });
+  window.addEventListener('hashchange', () => {
+    const id = location.hash.slice(1);
+    if (isSection(id) && id !== current) showSection(id);
+  });
+  showSection(current);
   settingsToggle.addEventListener('click', () => setBar('hide-settings', !body.classList.contains('hide-settings')));
 
   // Presentation mode: hide both bars, play the scenarios, turn the city.
   let rotateListener: (on: boolean) => void = () => {};
   setupPresentation({ store, scenarios, button: presentButton, setBar, rotate: (on) => rotateListener(on), reducedMotion });
   // One last re-fit when a slide really ends, so the city settles exactly in place.
-  for (const bar of [content, panel]) {
+  for (const bar of [content, panel, rail, settingsToggle]) {
     bar.addEventListener('transitionend', (e) => {
-      if (e.target === bar && e.propertyName === 'transform') window.dispatchEvent(new Event('resize'));
+      if (e.target === bar && (e.propertyName === 'transform' || e.propertyName === 'left' || e.propertyName === 'right'))
+        window.dispatchEvent(new Event('resize'));
     });
   }
 
-  // A plain mouse wheel over the city scrolls the page; Ctrl+wheel (or a trackpad pinch) zooms the city.
-  window.addEventListener(
-    'wheel',
-    (e) => {
-      // With the sections hidden there is nothing to scroll, so the wheel zooms the city as before.
-      if (e.target === canvas && !e.ctrlKey && !body.classList.contains('hide-sections')) e.stopPropagation();
-    },
-    { capture: true },
-  );
+  // The page itself no longer scrolls (each bar scrolls on its own), so the wheel over the city
+  // always zooms it.
 
-  // The in-page XR emulator (IWER DevUI: dev builds and ?emulateXR=1) pins its "Enter XR" button to
-  // the top centre, over the top bar. It lives in its own shadow DOM, so move it from inside there.
-  const moveEmulatorButton = () => {
-    for (const host of document.body.children) {
-      const root = host.shadowRoot;
-      if (!root || root.getElementById('grad2100-iwer')) continue;
-      const style = document.createElement('style');
-      style.id = 'grad2100-iwer';
-      style.textContent = 'div[style*="left: 50vw"][style*="top: 8px"] { top: 64px !important; }';
-      root.append(style);
-    }
+  // Представяне joins the VR/AR buttons; main.ts creates #xr-bar after this page is mounted.
+  const placePresentButton = () => {
+    const xrBar = document.getElementById('xr-bar');
+    if (xrBar && presentButton.parentElement !== xrBar) xrBar.append(presentButton);
   };
-  moveEmulatorButton();
-  new MutationObserver(moveEmulatorButton).observe(body, { childList: true });
+  placePresentButton();
+  new MutationObserver(placePresentButton).observe(body, { childList: true });
 
   // Bulgarian text on the three.js VR/AR buttons, which rewrite their own labels.
   const translateXr = () => {
@@ -291,13 +343,15 @@ export function mountClimatePage(opts: {
   };
   new MutationObserver(translateXr).observe(body, { childList: true, subtree: true, characterData: true });
 
-  // Live positions, so the result follows the bars while they slide in or out.
+  // Live positions, so the result follows the bars (and their round toggles) while they slide.
   const freeArea = (): FreeArea => {
-    const top = topnav.getBoundingClientRect().bottom;
+    const top = 0;
     const c = content.getBoundingClientRect();
     const p = panel.getBoundingClientRect();
-    const left = c.right > 0 ? c.right + 16 : 0;
-    const right = p.left < window.innerWidth ? p.left - 16 : window.innerWidth;
+    const lt = rail.getBoundingClientRect();
+    const rt = settingsToggle.getBoundingClientRect();
+    const left = Math.max(c.right > 0 ? c.right : 0, lt.right) + 16;
+    const right = Math.min(p.left < window.innerWidth ? p.left : window.innerWidth, rt.left) - 16;
     return { left, right: Math.max(right, left + 200), top, bottom: window.innerHeight };
   };
 
@@ -312,7 +366,12 @@ export function mountClimatePage(opts: {
   return {
     store,
     freeArea,
-    vrMenu: new ClimateVrMenu(store, scenarios),
+    sections: SECTIONS,
+    strokeAttrs: STROKE,
+    cogIcon: COG,
+    content,
+    panel,
+    showSection,
     weather: effects,
     water,
     update,

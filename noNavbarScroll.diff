@@ -1,0 +1,411 @@
+diff --git a/src/ui/climate-page.ts b/src/ui/climate-page.ts
+index b9b9cf8..6784d35 100644
+--- a/src/ui/climate-page.ts
++++ b/src/ui/climate-page.ts
+@@ -1,7 +1,7 @@
+-// Град 2100 page on top of the 3D city: top bar with section links and bar toggles, the scrolling
+-// section column (left), the settings panel (right), the live sky behind the city, rain and snow in
+-// front of it, and the climate weather on the 3D scene itself. Kaloyan's existing controls
+-// (#title, #layers, #scenario, #card) are moved into this layout, never recreated, so initDomUI keeps working.
++// Град 2100 page on top of the 3D city: a rail of section buttons with one section sheet (left), the
++// settings panel (right), the live sky behind the city, rain and snow in front of it, and the climate
++// weather on the 3D scene itself. Kaloyan's existing controls (#layers, #scenario, #card) are moved
++// into this layout, never recreated, so initDomUI keeps working.
+ import './climate.css';
+ import * as THREE from 'three';
+ import climateScenarios from '../../content/climate-scenarios.json';
+@@ -84,7 +84,7 @@ export interface ClimatePage {
+   onRotate(fn: (on: boolean) => void): void;
+   /** Climate panel for the VR controller menu. */
+   vrMenu: ClimateVrMenu;
+-  /** The part of the window not covered by the top bar and the two side bars, in CSS pixels. */
++  /** The part of the window not covered by the two side bars, in CSS pixels. */
+   freeArea(): FreeArea;
+ }
+ 
+@@ -105,21 +105,15 @@ export function mountClimatePage(opts: {
+   const store = createStore(DEFAULT_STATE);
+   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+   const body = document.body;
+-  const canvas = opts.renderer.domElement;
+ 
+   // Sky colour behind the transparent 3D canvas.
+   const bg = el('div', { id: 'bg', 'aria-hidden': 'true' });
+   body.prepend(bg);
+ 
+-  // Top bar: the existing title, the section links, the two bar toggles.
+-  const topnav = el('header', { class: 'topnav' });
+-  const brand = el('a', { class: 'brand', href: '#city' });
+-  const title = document.querySelector<HTMLElement>('#title');
+-  if (title) brand.append(title);
+-  const nav = el('nav', { 'aria-label': 'Раздели' });
+-  for (const s of SECTIONS) nav.append(el('a', { href: `#${s.id}` }, s.title));
+-  // Round handles outside the top bar, riding on the inner edge of each side bar and parking at the
+-  // screen edge when it is hidden. Left: one per section (shows only that sheet). Right: settings cog.
++  // No top bar: sections are picked from the rail, Представяне sits with the VR/AR buttons, and
++  // Kaloyan's #title stays in the (hidden) #hud so initDomUI can still fill it.
++  // Round handles riding on the inner edge of each side bar and parking at the screen edge when it
++  // is hidden. Left: one per section (shows only that sheet). Right: settings cog.
+   const roundButton = (cls: string, controls: string, label: string, icon: string, svgAttrs = '') => {
+     const b = el('button', {
+       type: 'button',
+@@ -146,7 +140,6 @@ export function mountClimatePage(opts: {
+   const settingsToggle = roundButton('bar-toggle-right', 'panel', 'Настройки', COG);
+   settingsToggle.setAttribute('aria-pressed', 'true');
+   const presentButton = el('button', { type: 'button', class: 'button present-button', 'aria-pressed': 'false' }, 'Представяне');
+-  topnav.append(brand, nav, presentButton);
+ 
+   // Left: the section sheets, one shown at a time (picked from the rail or the top-bar links).
+   const content = el('main', { id: 'content' });
+@@ -157,7 +150,7 @@ export function mountClimatePage(opts: {
+   // Right: the settings panel, with Kaloyan's layer buttons and sea-level slider as a "Карта" group.
+   const panel = el('aside', { id: 'panel', 'aria-label': 'Настройки' });
+   const dialog = el('dialog', { id: 'scenario-dialog', 'aria-labelledby': 'scenario-dialog-title' });
+-  body.append(topnav, content, panel, rail, settingsToggle, dialog);
++  body.append(content, panel, rail, settingsToggle, dialog);
+   mountPanel(panel, store, scenarios);
+ 
+   const mapGroup = el('fieldset', { class: 'panel-group' });
+@@ -271,10 +264,6 @@ export function mountClimatePage(opts: {
+   const syncPressed = () => {
+     const open = !body.classList.contains('hide-sections');
+     for (const [id, b] of railButtons) b.setAttribute('aria-pressed', String(open && id === current));
+-    for (const a of nav.querySelectorAll('a')) {
+-      if (a.hash === `#${current}`) a.setAttribute('aria-current', 'true');
+-      else a.removeAttribute('aria-current');
+-    }
+   };
+   /** Shows or hides one side bar; returns whether it was hidden before. */
+   const setBar = (cls: 'hide-sections' | 'hide-settings', hidden: boolean): boolean => {
+@@ -292,7 +281,7 @@ export function mountClimatePage(opts: {
+     current = id;
+     for (const sheet of content.querySelectorAll<HTMLElement>('.sheet')) sheet.hidden = sheet.id !== id;
+     if (location.hash !== `#${id}`) history.replaceState(null, '', `#${id}`);
+-    window.scrollTo({ top: 0, behavior: 'instant' });
++    content.scrollTop = 0;
+     setBar('hide-sections', false);
+     syncPressed();
+   };
+@@ -303,7 +292,7 @@ export function mountClimatePage(opts: {
+     if (id === current) setBar('hide-sections', !body.classList.contains('hide-sections'));
+     else showSection(id);
+   });
+-  // Every in-page link to a section (top bar, brand, "go to menu" in Храни) switches instead of scrolling.
++  // In-page links to a section ("go to menu" in Храни) switches instead of scrolling.
+   document.addEventListener('click', (e) => {
+     const a = (e.target as Element).closest<HTMLAnchorElement>('a[href^="#"]');
+     const id = a?.hash.slice(1);
+@@ -329,30 +318,16 @@ export function mountClimatePage(opts: {
+     });
+   }
+ 
+-  // A plain mouse wheel over the city scrolls the page; Ctrl+wheel (or a trackpad pinch) zooms the city.
+-  window.addEventListener(
+-    'wheel',
+-    (e) => {
+-      // With the sections hidden there is nothing to scroll, so the wheel zooms the city as before.
+-      if (e.target === canvas && !e.ctrlKey && !body.classList.contains('hide-sections')) e.stopPropagation();
+-    },
+-    { capture: true },
+-  );
++  // The page itself no longer scrolls (each bar scrolls on its own), so the wheel over the city
++  // always zooms it.
+ 
+-  // The in-page XR emulator (IWER DevUI: dev builds and ?emulateXR=1) pins its "Enter XR" button to
+-  // the top centre, over the top bar. It lives in its own shadow DOM, so move it from inside there.
+-  const moveEmulatorButton = () => {
+-    for (const host of document.body.children) {
+-      const root = host.shadowRoot;
+-      if (!root || root.getElementById('grad2100-iwer')) continue;
+-      const style = document.createElement('style');
+-      style.id = 'grad2100-iwer';
+-      style.textContent = 'div[style*="left: 50vw"][style*="top: 8px"] { top: 64px !important; }';
+-      root.append(style);
+-    }
++  // Представяне joins the VR/AR buttons; main.ts creates #xr-bar after this page is mounted.
++  const placePresentButton = () => {
++    const xrBar = document.getElementById('xr-bar');
++    if (xrBar && presentButton.parentElement !== xrBar) xrBar.append(presentButton);
+   };
+-  moveEmulatorButton();
+-  new MutationObserver(moveEmulatorButton).observe(body, { childList: true });
++  placePresentButton();
++  new MutationObserver(placePresentButton).observe(body, { childList: true });
+ 
+   // Bulgarian text on the three.js VR/AR buttons, which rewrite their own labels.
+   const translateXr = () => {
+@@ -365,7 +340,7 @@ export function mountClimatePage(opts: {
+ 
+   // Live positions, so the result follows the bars (and their round toggles) while they slide.
+   const freeArea = (): FreeArea => {
+-    const top = topnav.getBoundingClientRect().bottom;
++    const top = 0;
+     const c = content.getBoundingClientRect();
+     const p = panel.getBoundingClientRect();
+     const lt = rail.getBoundingClientRect();
+diff --git a/src/ui/climate.css b/src/ui/climate.css
+index 852e798..211f65c 100644
+--- a/src/ui/climate.css
++++ b/src/ui/climate.css
+@@ -29,7 +29,6 @@
+   --line: rgba(31, 77, 58, 0.16);
+   --sheet: rgba(246, 243, 236, 0.9);
+   --radius: 8px;
+-  --nav-h: 56px;
+   --panel-w: clamp(340px, 22vw, 400px);
+   --content-w: clamp(420px, 34vw, 720px);
+   /* Kaloyan's base stylesheet sets a dark theme; the Град 2100 overlay is light (spec). */
+@@ -48,17 +47,14 @@
+   }
+ }
+ 
+-/* The page scrolls over the fixed 3D city (the base stylesheet locks scrolling). */
++/* The page never scrolls: the city fills the window and each bar scrolls inside itself. */
+ html {
+-  height: auto;
+-  overflow-x: hidden;
+-  overflow-y: auto;
++  overflow: hidden;
+   background: #cfe7f7;
+ }
+ 
+ body {
+-  height: auto;
+-  overflow: visible;
++  overflow: hidden;
+   margin: 0;
+   font-family: 'Manrope', system-ui, sans-serif;
+   font-size: 18px;
+@@ -93,89 +89,31 @@ h3 {
+   overflow: hidden;
+ }
+ 
+-/* Stacking: sky (0) < 3D city (1) < sections (3) < panel (5) < pin card (8) < top bar (10). */
++/* Stacking: sky (0) < 3D city (1) < sections (3) < panel (5) < pin card (8) < bar handles (9). */
+ #scene {
+   z-index: 1;
+ }
+ 
+ 
+-/* ---------- Top navigation ---------- */
+-
+-.topnav {
+-  position: fixed;
+-  inset: 0 0 auto 0;
+-  z-index: 10;
+-  height: var(--nav-h);
+-  display: flex;
+-  align-items: center;
+-  gap: 40px;
+-  padding: 0 32px;
+-  background: rgba(246, 243, 236, 0.88);
+-  backdrop-filter: blur(12px);
+-  border-bottom: 1px solid var(--line);
+-}
+-
+-.brand {
+-  font-size: 20px;
+-  font-weight: 800;
+-  color: var(--green);
+-  text-decoration: none;
+-  white-space: nowrap;
+-}
+-
+-.topnav nav {
+-  display: flex;
+-  flex: 0 1 auto;
+-  min-width: 0;
+-  gap: 24px;
+-  /* On narrower screens the links scroll sideways instead of pushing the buttons off-screen. */
+-  overflow-x: auto;
+-  scrollbar-width: none;
+-}
+-
+-.topnav nav::-webkit-scrollbar {
+-  display: none;
+-}
+-
+-.topnav > .present-button,
+-.topnav > .brand {
+-  flex: none;
+-}
+-
+-.topnav nav a {
+-  font-size: 16px;
+-  font-weight: 600;
+-  color: var(--ink);
+-  text-decoration: none;
+-  white-space: nowrap;
+-  padding: 4px 0;
+-  border-bottom: 2px solid transparent;
+-}
+-
+-.topnav nav a:hover {
+-  border-bottom-color: var(--green);
+-}
+-
+ /* ---------- Content column ---------- */
+ 
+-/* Clicks in the gaps between sheets reach the 3D city (pins, dragging). */
++/* Shrinks to the open sheet and only scrolls (inside itself) when the sheet is taller than the window. */
+ #content {
+-  position: relative;
++  position: fixed;
+   z-index: 3;
++  top: 16px;
++  left: 32px;
+   width: var(--content-w);
+-  margin: 0 0 0 32px;
+-  padding: calc(var(--nav-h) + 32px) 0 30vh;
+-  pointer-events: none;
+-}
+-
+-#content .sheet {
+-  pointer-events: auto;
++  max-height: calc(100dvh - 32px);
++  overflow-y: auto;
++  overscroll-behavior: contain;
++  scrollbar-width: thin;
++  border-radius: var(--radius);
+ }
+ 
+ /* The bars slide out of view instead of disappearing at once. */
+ #content,
+-#panel,
+-.topnav nav {
++#panel {
+   transition:
+     transform 400ms ease,
+     opacity 400ms ease,
+@@ -183,8 +121,7 @@ h3 {
+ }
+ 
+ body.hide-sections #content,
+-body.hide-settings #panel,
+-body.hide-sections .topnav nav {
++body.hide-settings #panel {
+   opacity: 0;
+   visibility: hidden;
+   transition:
+@@ -201,15 +138,9 @@ body.hide-settings #panel {
+   transform: translateX(calc(100% + 48px));
+ }
+ 
+-/* Nothing to scroll while the sections are hidden. */
+-html:has(body.hide-sections) {
+-  overflow-y: hidden;
+-}
+-
+ @media (prefers-reduced-motion: reduce) {
+   #content,
+-  #panel,
+-  .topnav nav {
++  #panel {
+     transition: none !important;
+   }
+ }
+@@ -220,7 +151,6 @@ html:has(body.hide-sections) {
+   backdrop-filter: blur(14px);
+   border-radius: var(--radius);
+   padding: 32px 36px;
+-  scroll-margin-top: calc(var(--nav-h) + 24px);
+ }
+ 
+ /* One section is shown at a time (picked from the rail), so no gaps between sheets. */
+@@ -258,11 +188,13 @@ html:has(body.hide-sections) {
+   position: fixed;
+   z-index: 5;
+   color: var(--ink);
+-  top: calc(var(--nav-h) + 16px);
++  top: 16px;
+   right: 24px;
+-  bottom: 16px;
+   width: var(--panel-w);
++  max-height: calc(100dvh - 32px);
+   overflow-y: auto;
++  overscroll-behavior: contain;
++  scrollbar-width: thin;
+   padding: 20px 24px 24px;
+   background: rgba(246, 243, 236, 0.92);
+   backdrop-filter: blur(14px);
+@@ -634,18 +566,9 @@ dialog p {
+   }
+ }
+ 
+-/* ---------- Top bar: brand, section links, presentation button ---------- */
+-
+-.topnav .brand h1 {
+-  margin: 0;
+-  font-size: 20px;
+-  font-weight: 800;
+-  color: var(--green);
+-}
++/* ---------- Presentation button (in #xr-bar, next to VR/AR) ---------- */
+ 
+ .present-button {
+-  margin-left: auto;
+-  padding: 7px 14px;
+   font-size: 15px;
+ }
+ 
+@@ -727,7 +650,7 @@ dialog p {
+   --gap: 10px;
+   position: fixed;
+   z-index: 9;
+-  top: calc(50% + var(--nav-h) / 2);
++  top: 50%;
+   transform: translateY(-50%);
+   transition:
+     left 400ms ease,
+@@ -771,27 +694,6 @@ body.hide-settings .bar-toggle-right {
+   }
+ }
+ 
+-/* Current section in the top bar. */
+-.topnav nav a[aria-current] {
+-  color: var(--green);
+-  border-bottom-color: var(--green);
+-}
+-
+-@media (max-width: 1500px) {
+-  .topnav {
+-    gap: 24px;
+-    padding: 0 20px;
+-  }
+-
+-  .topnav nav {
+-    gap: 14px;
+-  }
+-
+-  .topnav nav a {
+-    font-size: 14px;
+-  }
+-}
+-
+ /* ---------- Kaloyan's controls, restyled to match and moved into the panel ---------- */
+ 
+ #hud {
+@@ -846,12 +748,12 @@ body.hide-settings .bar-toggle-right {
+ 
+ /* The pin card opens over the settings panel. */
+ #card {
+-  top: calc(var(--nav-h) + 16px);
++  top: 16px;
+   right: 24px;
+   bottom: auto;
+   z-index: 8;
+   width: var(--panel-w);
+-  max-height: calc(100vh - var(--nav-h) - 32px);
++  max-height: calc(100dvh - 32px);
+   padding: 22px 24px 24px;
+   color: var(--ink);
+   background: var(--paper);
+@@ -884,7 +786,7 @@ body.hide-settings .bar-toggle-right {
+   bottom: 24px !important;
+ }
+ 
+-#xr-bar button {
++#xr-bar button:not(.present-button) {
+   font: 700 15px 'Manrope', system-ui, sans-serif !important;
+   padding: 10px 16px !important;
+   color: #fff !important;

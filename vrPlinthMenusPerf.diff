@@ -1,0 +1,117 @@
+diff --git a/src/xr/vr-dom-ui.ts b/src/xr/vr-dom-ui.ts
+index 6034894..4e46e09 100644
+--- a/src/xr/vr-dom-ui.ts
++++ b/src/xr/vr-dom-ui.ts
+@@ -23,6 +23,27 @@ const SVG_PROPS = [
+   'fill', 'fill-opacity', 'stroke', 'stroke-width', 'stroke-opacity', 'stroke-dasharray', 'stroke-linejoin',
+   'stroke-linecap', 'opacity', 'font-size', 'font-weight', 'font-family', 'text-anchor', 'dominant-baseline',
+ ];
++// The rasterizer copies computed styles onto every cloned element; copying all ~350 properties was
++// the main cost, so only the ones that change how these menus look are listed.
++const STYLE_PROPS = [
++  'display', 'position', 'top', 'right', 'bottom', 'left', 'z-index', 'box-sizing', 'float',
++  'width', 'height', 'min-width', 'min-height', 'max-width', 'max-height',
++  'margin-top', 'margin-right', 'margin-bottom', 'margin-left',
++  'padding-top', 'padding-right', 'padding-bottom', 'padding-left',
++  'flex', 'flex-direction', 'flex-wrap', 'flex-grow', 'flex-shrink', 'flex-basis', 'align-items', 'align-self',
++  'justify-content', 'justify-items', 'gap', 'row-gap', 'column-gap', 'order',
++  'grid-template-columns', 'grid-template-rows', 'grid-column', 'grid-row', 'grid-auto-flow',
++  'overflow', 'overflow-x', 'overflow-y', 'visibility', 'opacity', 'transform', 'vertical-align',
++  'color', 'background', 'background-color', 'background-image', 'background-size', 'background-position', 'background-repeat',
++  'border', 'border-top', 'border-right', 'border-bottom', 'border-left', 'border-radius', 'outline', 'box-shadow',
++  'font', 'font-family', 'font-size', 'font-weight', 'font-style', 'font-stretch', 'font-variant', 'font-variant-numeric',
++  'font-variation-settings', 'font-feature-settings', 'font-optical-sizing', 'font-kerning', 'font-synthesis', 'font-language-override',
++  'text-rendering', '-webkit-locale', 'line-height', 'letter-spacing', 'word-spacing',
++  'text-align', 'text-decoration', 'text-transform', 'text-overflow', 'white-space', 'word-break', 'overflow-wrap',
++  'list-style', 'list-style-type', 'table-layout', 'border-collapse', 'border-spacing', 'caption-side',
++  'fill', 'fill-opacity', 'stroke', 'stroke-width', 'stroke-opacity', 'stroke-dasharray', 'stroke-linejoin', 'stroke-linecap',
++  'text-anchor', 'dominant-baseline', 'accent-color', 'appearance', 'object-fit', 'cursor',
++];
+ const GREEN = '#1f4d3a';
+ const PAPER = '#f6f3ec';
+ 
+@@ -47,6 +68,8 @@ class Surface {
+   visH = 1;
+   scroll = 0;
+   dirty = true;
++  force = false; // redraw even if the menu's HTML looks unchanged (property-only changes: slider values, checkboxes)
++  private lastHtml = '';
+   busy = false;
+   last = 0;
+   private tex: THREE.CanvasTexture | null = null;
+@@ -71,6 +94,10 @@ class Surface {
+   async redraw(inlineSvg: (node: HTMLElement) => void): Promise<void> {
+     const node = this.getNode();
+     if (!node) return;
++    const html = node.outerHTML;
++    if (!this.force && html === this.lastHtml && this.tex) return; // nothing visible changed: skip the expensive part
++    this.force = false;
++    this.lastHtml = html;
+     inlineSvg(node);
+     const r = node.getBoundingClientRect();
+     const w = Math.ceil(r.width);
+@@ -84,7 +111,9 @@ class Surface {
+       pixelRatio,
+       backgroundColor: PAPER,
+       fontEmbedCSS: await fontCss,
+-      filter: (n) => !(n instanceof HTMLDialogElement) || n === node, // dialogs get their own plane
++      includeStyleProperties: STYLE_PROPS,
++      // Skip dialogs (own plane) and hidden sections: cloning the six closed sheets was most of the cost.
++      filter: (n) => !(n instanceof HTMLElement) || n === node || !(n instanceof HTMLDialogElement || n.hidden),
+       style: { position: 'static', margin: '0', inset: 'auto', transform: 'none', maxHeight: 'none' },
+     });
+     const tex = new THREE.CanvasTexture(canvas);
+@@ -180,6 +209,8 @@ export class VrDomUI {
+ 
+   constructor(o: VrDomOptions) {
+     this.o = o;
++    // Manrope picks Bulgarian Cyrillic letter forms from the language, which the capture doesn't inherit.
++    o.content.lang = o.panel.lang = 'bg';
+     this.group.name = 'vr-dom-ui';
+     this.group.visible = true;
+     o.plinth.add(this.group);
+@@ -290,7 +321,7 @@ export class VrDomUI {
+       this.dragTo(i);
+     } else if (el) {
+       el.click();
+-      t.surf.dirty = true;
++      t.surf.dirty = t.surf.force = true;
+     }
+     return true;
+   }
+@@ -306,7 +337,8 @@ export class VrDomUI {
+     const dlg = document.querySelector<HTMLElement>('dialog[open]');
+     if (dlg !== this.dialogNode) {
+       this.dialogNode = dlg;
+-      this.dialog.dirty = true;
++      if (dlg) dlg.lang = 'bg';
++      this.dialog.dirty = this.dialog.force = true;
+       if (dlg) this.observer.observe(dlg, { subtree: true, childList: true, attributes: true, characterData: true });
+       else {
+         this.dialog.mesh.visible = false;
+@@ -466,7 +498,7 @@ export class VrDomUI {
+     if (d.el.value !== next) {
+       d.el.value = next;
+       d.el.dispatchEvent(new Event('input', { bubbles: true }));
+-      d.surf.dirty = true;
++      d.surf.dirty = d.surf.force = true;
+     }
+   }
+ 
+@@ -530,14 +562,14 @@ export class VrDomUI {
+       this.leftId = id;
+       this.left.target = 1;
+       this.left.surface.scroll = 0;
+-      this.left.surface.dirty = true;
++      this.left.surface.dirty = this.left.surface.force = true;
+     }
+     for (const [sid, b] of this.rail) this.setActive(b, sid === this.leftId && this.left.target === 1);
+   }
+ 
+   private toggleSettings(): void {
+     this.right.target = this.right.target === 1 ? 0 : 1;
+-    this.right.surface.dirty = true;
++    this.right.surface.dirty = this.right.surface.force = true;
+     this.setActive(this.cog, this.right.target === 1);
+   }
+ 

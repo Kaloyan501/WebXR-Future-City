@@ -1,0 +1,183 @@
+diff --git a/src/ui/climate-page.ts b/src/ui/climate-page.ts
+index 05e0cfd..ac98904 100644
+--- a/src/ui/climate-page.ts
++++ b/src/ui/climate-page.ts
+@@ -110,11 +110,24 @@ export function mountClimatePage(opts: {
+   if (title) brand.append(title);
+   const nav = el('nav', { 'aria-label': 'Раздели' });
+   for (const s of SECTIONS) nav.append(el('a', { href: `#${s.id}` }, s.title));
+-  // Each toggle sits on the side of the bar it controls.
+-  const sectionsToggle = el('button', { type: 'button', class: 'bar-toggle', 'aria-pressed': 'true', 'aria-controls': 'content' }, 'Раздели');
+-  const settingsToggle = el('button', { type: 'button', class: 'bar-toggle', 'aria-pressed': 'true', 'aria-controls': 'panel' }, 'Настройки');
++  // The bar toggles are round handles on the inner edge of each side bar (outside the top bar);
++  // they ride along with the bar and park at the screen edge when it is hidden.
++  const barToggle = (side: 'left' | 'right', controls: string, label: string) => {
++    const b = el('button', {
++      type: 'button',
++      class: `bar-toggle bar-toggle-${side}`,
++      'aria-pressed': 'true',
++      'aria-controls': controls,
++      'aria-label': label,
++      title: label,
++    });
++    b.innerHTML = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M15 6l-6 6 6 6" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
++    return b;
++  };
++  const sectionsToggle = barToggle('left', 'content', 'Раздели');
++  const settingsToggle = barToggle('right', 'panel', 'Настройки');
+   const presentButton = el('button', { type: 'button', class: 'button present-button', 'aria-pressed': 'false' }, 'Представяне');
+-  topnav.append(sectionsToggle, brand, nav, presentButton, settingsToggle);
++  topnav.append(brand, nav, presentButton);
+ 
+   // Left: the scrolling section sheets.
+   const content = el('main', { id: 'content' });
+@@ -125,7 +138,7 @@ export function mountClimatePage(opts: {
+   // Right: the settings panel, with Kaloyan's layer buttons and sea-level slider as a "Карта" group.
+   const panel = el('aside', { id: 'panel', 'aria-label': 'Настройки' });
+   const dialog = el('dialog', { id: 'scenario-dialog', 'aria-labelledby': 'scenario-dialog-title' });
+-  body.append(topnav, content, panel, dialog);
++  body.append(topnav, content, panel, sectionsToggle, settingsToggle, dialog);
+   mountPanel(panel, store, scenarios);
+ 
+   const mapGroup = el('fieldset', { class: 'panel-group' });
+@@ -252,9 +265,10 @@ export function mountClimatePage(opts: {
+   let rotateListener: (on: boolean) => void = () => {};
+   setupPresentation({ store, scenarios, button: presentButton, setBar, rotate: (on) => rotateListener(on), reducedMotion });
+   // One last re-fit when a slide really ends, so the city settles exactly in place.
+-  for (const bar of [content, panel]) {
++  for (const bar of [content, panel, sectionsToggle, settingsToggle]) {
+     bar.addEventListener('transitionend', (e) => {
+-      if (e.target === bar && e.propertyName === 'transform') window.dispatchEvent(new Event('resize'));
++      if (e.target === bar && (e.propertyName === 'transform' || e.propertyName === 'left' || e.propertyName === 'right'))
++        window.dispatchEvent(new Event('resize'));
+     });
+   }
+ 
+@@ -292,13 +306,15 @@ export function mountClimatePage(opts: {
+   };
+   new MutationObserver(translateXr).observe(body, { childList: true, subtree: true, characterData: true });
+ 
+-  // Live positions, so the result follows the bars while they slide in or out.
++  // Live positions, so the result follows the bars (and their round toggles) while they slide.
+   const freeArea = (): FreeArea => {
+     const top = topnav.getBoundingClientRect().bottom;
+     const c = content.getBoundingClientRect();
+     const p = panel.getBoundingClientRect();
+-    const left = c.right > 0 ? c.right + 16 : 0;
+-    const right = p.left < window.innerWidth ? p.left - 16 : window.innerWidth;
++    const lt = sectionsToggle.getBoundingClientRect();
++    const rt = settingsToggle.getBoundingClientRect();
++    const left = Math.max(c.right > 0 ? c.right : 0, lt.right) + 16;
++    const right = Math.min(p.left < window.innerWidth ? p.left : window.innerWidth, rt.left) - 16;
+     return { left, right: Math.max(right, left + 200), top, bottom: window.innerHeight };
+   };
+ 
+diff --git a/src/ui/climate.css b/src/ui/climate.css
+index e29437c..dbb02bc 100644
+--- a/src/ui/climate.css
++++ b/src/ui/climate.css
+@@ -137,7 +137,6 @@ h3 {
+   display: none;
+ }
+ 
+-.topnav > .bar-toggle,
+ .topnav > .present-button,
+ .topnav > .brand {
+   flex: none;
+@@ -635,7 +634,7 @@ dialog p {
+   }
+ }
+ 
+-/* ---------- Top bar: section links and the two bar toggles ---------- */
++/* ---------- Top bar: brand, section links, presentation button ---------- */
+ 
+ .topnav .brand h1 {
+   margin: 0;
+@@ -655,22 +654,75 @@ dialog p {
+   color: var(--ink);
+ }
+ 
++/* ---------- Side bar toggles: round handles on each bar's inner edge ---------- */
++
+ .bar-toggle {
+-  font: inherit;
+-  font-size: 15px;
+-  font-weight: 700;
+-  padding: 7px 14px;
+-  color: var(--green);
+-  background: transparent;
+-  border: 1px solid var(--line);
+-  border-radius: var(--radius);
++  --size: 40px;
++  --gap: 10px;
++  position: fixed;
++  z-index: 9;
++  top: calc(50% + var(--nav-h) / 2);
++  width: var(--size);
++  height: var(--size);
++  display: grid;
++  place-items: center;
++  padding: 0;
++  color: #fff;
++  background: var(--green);
++  border: 0;
++  border-radius: 50%;
++  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+   cursor: pointer;
++  transform: translateY(-50%);
++  transition:
++    left 400ms ease,
++    right 400ms ease,
++    background 150ms ease;
+ }
+ 
+-.bar-toggle[aria-pressed='true'] {
+-  color: #fff;
+-  background: var(--green);
+-  border-color: var(--green);
++.bar-toggle:hover {
++  background: var(--green-dark);
++}
++
++.bar-toggle svg {
++  transition: transform 400ms ease;
++}
++
++/* Open: sit just outside the bar, chevron points toward the bar ("close"). */
++.bar-toggle-left {
++  left: calc(32px + var(--content-w) + var(--gap));
++}
++
++.bar-toggle-right {
++  right: calc(24px + var(--panel-w) + var(--gap));
++}
++
++.bar-toggle-right svg {
++  transform: rotate(180deg);
++}
++
++/* Hidden: park at the screen edge, chevron points inward ("open"). */
++body.hide-sections .bar-toggle-left {
++  left: 12px;
++}
++
++body.hide-sections .bar-toggle-left svg {
++  transform: rotate(180deg);
++}
++
++body.hide-settings .bar-toggle-right {
++  right: 12px;
++}
++
++body.hide-settings .bar-toggle-right svg {
++  transform: none;
++}
++
++@media (prefers-reduced-motion: reduce) {
++  .bar-toggle,
++  .bar-toggle svg {
++    transition: none !important;
++  }
+ }
+ 
+ @media (max-width: 1500px) {

@@ -1,6 +1,25 @@
 // Smoothly moves a set of numbers to new targets (~0.8 s), so the background never jumps.
 // Retargeting mid-flight continues from wherever the values are now, with a single frame loop.
 
+// window.requestAnimationFrame does not fire during an immersive XR session, so tweens that use it
+// are also pumped from the 3D render loop (pumpTweens); whichever comes first runs the frame.
+let pumped: ((t: number) => void)[] = [];
+function defaultRaf(cb: (t: number) => void): number {
+  let done = false;
+  const run = (t: number) => {
+    if (done) return;
+    done = true;
+    cb(t);
+  };
+  pumped.push(run);
+  return requestAnimationFrame(run);
+}
+export function pumpTweens(t: number): void {
+  const q = pumped;
+  pumped = [];
+  for (const run of q) run(t);
+}
+
 export interface Tween<T extends { [K in keyof T]: number }> {
   to(target: T): void;
   snap(target: T): void;
@@ -13,7 +32,7 @@ export function createTween<T extends { [K in keyof T]: number }>(
   initial: T,
   durationMs: number,
   onFrame: (v: T) => void,
-  raf: (cb: (t: number) => void) => number = (cb) => requestAnimationFrame(cb),
+  raf: (cb: (t: number) => void) => number = defaultRaf,
   now: () => number = () => performance.now(),
 ): Tween<T> {
   let from: T = { ...initial };

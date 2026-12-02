@@ -11,17 +11,15 @@ import { loadPlacements, occupiedTiles } from './scene/models';
 import { createPins } from './scene/pins';
 import { initDomUI } from './ui/cards-dom';
 import { VrUI, type VrAction } from './ui/cards-vr';
-import { ControllerMenu } from './ui/controller-menu';
+import { VrDomUI } from './xr/vr-dom-ui';
 import { installEmulatorIfNeeded } from './xr/emulator';
 import { Holdables } from './xr/holdables';
 import { mountClimatePage } from './ui/climate-page';
-import { PANEL_H, PANEL_W } from './ui/vr-climate-menu';
 
 // --- VR placement: the 24-tile plate becomes a ~1 m model on a table-height plinth ---
 const VR_SCALE = 0.96 / GRID; // the plate is ~0.96 m wide, whatever GRID is
 const PLINTH_HEIGHT = 0.85;
 const VR_DISTANCE = 1.3;
-const TOOLBAR_BEHIND = 0.7; // metres the toolbar sits behind the plinth centre
 const MOVE_SPEED = 1.0; // m/s at full left-stick deflection
 const HELD_CARD_DISTANCE = 0.3; // metres the info card sits beyond a model held in the hand, measured away from the head
 const GRAB_RADIUS = 1.0; // metres from the plinth centre within which a grip squeeze picks it up
@@ -86,31 +84,29 @@ async function main(): Promise<void> {
   floor.visible = false;
   scene.add(plinth, floor);
 
-  const vr = new VrUI(content);
-  // The A-button menu shows the Град 2100 climate panel (scenario switcher and key values).
-  const controllerMenu = new ControllerMenu({ object: page.vrMenu.panel, width: PANEL_W, height: PANEL_H });
-  let menuButtonWasPressed = false;
-  // Control panel floats behind the model at about eye height, so nobody has to look down for it.
-  vr.toolbar.position.set(0, 1.3, -VR_DISTANCE - 0.7);
+  const vr = new VrUI();
   scene.add(vr.group);
+  // The desktop menus on the sides of the plinth (rasterized DOM, ray input).
+  const vrDom = new VrDomUI({
+    scene,
+    plinth,
+    content: page.content,
+    panel: page.panel,
+    sections: page.sections,
+    strokeAttrs: page.strokeAttrs,
+    cogIcon: page.cogIcon,
+    showSection: page.showSection,
+  });
 
-  // Movable stage: plinth, model and toolbar share one horizontal offset (grip-drag in XR).
+  // Movable stage: plinth and model share one horizontal offset (grip-drag in XR).
   const stageOffset = new THREE.Vector3();
-  let stageYaw = 0; // plinth + toolbar heading (left controller X/Y); the plate rides on the plinth
+  let stageYaw = 0; // plinth heading (left controller X/Y); the plate rides on the plinth
   let plateYaw = 0; // extra plate-only turn relative to the plinth (right stick)
   const applyStage = (): void => {
     plinth.position.set(stageOffset.x, PLINTH_HEIGHT / 2, -VR_DISTANCE + stageOffset.z);
     world.position.set(stageOffset.x, PLINTH_HEIGHT, -VR_DISTANCE + stageOffset.z);
     world.rotation.y = stageYaw + plateYaw;
-    const yaw = stageYaw;
-    plinth.rotation.y = yaw;
-    // The toolbar orbits the plinth centre and keeps facing out from the same side of it.
-    vr.toolbar.position.set(
-      stageOffset.x - TOOLBAR_BEHIND * Math.sin(yaw),
-      1.3,
-      -VR_DISTANCE + stageOffset.z - TOOLBAR_BEHIND * Math.cos(yaw),
-    );
-    vr.toolbar.rotation.y = yaw;
+    plinth.rotation.y = stageYaw;
   };
 
   // Desktop camera.
@@ -124,7 +120,7 @@ async function main(): Promise<void> {
   controls.minZoom = 0.6;
   controls.maxZoom = 3;
   controls.update();
-  if (import.meta.env.DEV) Object.assign(window, { __city: { scene, sun, camera, controls, renderer, controllerMenu, vrMenu: page.vrMenu } });
+  if (import.meta.env.DEV) Object.assign(window, { __city: { scene, sun, camera, controls, renderer, vrDom } });
   // Presentation mode turns the city slowly.
   page.onRotate((on) => {
     controls.autoRotate = on;
@@ -172,14 +168,12 @@ async function main(): Promise<void> {
   const setLayer = (layer: Layer): void => {
     pins.setLayer(layer);
     dom.setLayer(layer);
-    vr.setLayerActive(layer);
     if (selectedId !== null && !pins.byId(selectedId)?.enabled) selectPin(null);
   };
 
   const setScenario = (index: number): void => {
     city.setWaterLevel(content.scenarios[index].waterLevel);
     dom.setScenario(index);
-    vr.setScenarioActive(index);
   };
 
   const dom = initDomUI(content, {
@@ -192,12 +186,6 @@ async function main(): Promise<void> {
 
   const runVrAction = (a: VrAction): void => {
     switch (a.type) {
-      case 'layer':
-        setLayer(a.layer);
-        break;
-      case 'scenario':
-        setScenario(a.index);
-        break;
       case 'toggleDetails':
         vr.toggleDetails();
         break;
@@ -213,11 +201,6 @@ async function main(): Promise<void> {
   const handlePick = (): void => {
     const inVR = renderer.xr.isPresenting;
     if (inVR) {
-      const climateHit = raycaster.intersectObjects(page.vrMenu.pickables(), false)[0];
-      if (climateHit) {
-        page.vrMenu.press(climateHit.object);
-        return;
-      }
       const ui = raycaster.intersectObjects(vr.pickables(), false)[0];
       if (ui) {
         runVrAction(ui.object.userData.action as VrAction);
@@ -289,19 +272,21 @@ async function main(): Promise<void> {
 
   for (let i = 0; i < 2; i++) {
     const ray = renderer.xr.getController(i);
-    ray.add(
-      new THREE.Line(
-        new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0, -3)]),
-        new THREE.LineBasicMaterial({ color: 0xffffff }),
-      ),
+    const laser = new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0, -3)]),
+      new THREE.LineBasicMaterial({ color: 0xffffff }),
     );
+    ray.userData.line = laser; // the menus shorten it to the hit point
+    ray.add(laser);
     ray.addEventListener('selectstart', () => {
+      if (vrDom.press(i)) return; // a menu or round button under the laser takes the press
       tempMatrix.identity().extractRotation(ray.matrixWorld);
       raycaster.ray.origin.setFromMatrixPosition(ray.matrixWorld);
       raycaster.ray.direction.set(0, 0, -1).applyMatrix4(tempMatrix);
       handlePick();
     });
     // Squeeze (grip) near the plinth to pick it up; it follows the controller on the floor plane.
+    ray.addEventListener('selectend', () => vrDom.release(i));
     ray.addEventListener('squeezestart', () => {
       if (holdables.isHolding(i)) {
         holdables.release(i); // second squeeze drops it
@@ -335,9 +320,12 @@ async function main(): Promise<void> {
     scene.add(hand);
   }
 
+  window.addEventListener('wheel', (e) => {
+    if (renderer.xr.isPresenting) vrDom.wheel(e.deltaY);
+  });
+
   renderer.xr.addEventListener('sessionstart', () => {
-    controllerMenu.hide();
-    menuButtonWasPressed = false;
+    vrDom.enter();
     stageYaw = plateYaw = 0;
     world.scale.setScalar(VR_SCALE);
   stageOffset.set(0, 0, 0);
@@ -357,8 +345,7 @@ async function main(): Promise<void> {
     xrFrames = 0;
     dragRay = null;
     holdables.releaseAll();
-    controllerMenu.hide();
-    menuButtonWasPressed = false;
+    vrDom.exit();
     stageYaw = plateYaw = 0;
     world.rotation.y = 0;
     world.scale.setScalar(1);
@@ -398,27 +385,19 @@ async function main(): Promise<void> {
     const session = renderer.xr.getSession();
     if (!session) return;
     const dead = (v: number): number => (Math.abs(v) < STICK_DEADZONE ? 0 : v);
-    let rightControllerFound = false;
     for (const src of session.inputSources) {
       if (src.handedness !== 'right' || !src.gamepad) continue;
-      rightControllerFound = true;
       const x = dead(src.gamepad.axes[2] ?? 0);
       const y = dead(src.gamepad.axes[3] ?? 0);
+      // While a laser is on a menu the stick scrolls it instead of turning and zooming the model.
+      if (vrDom.hovering()) {
+        vrDom.scroll(y * dt);
+        continue;
+      }
       plateYaw -= x * ROTATE_SPEED * dt;
       const s = world.scale.x * Math.exp(-y * ZOOM_SPEED * dt); // stick up is negative y
       world.scale.setScalar(THREE.MathUtils.clamp(s, VR_MIN_SCALE, VR_MAX_SCALE));
-
-      // A button (xr-standard buttons[4] on the right Touch controller) toggles the menu. The left Menu (hamburger)
-      // button is reserved by the Quest system and never reaches the page, so it can't be used.
-      const menuPressed = src.gamepad.buttons[4]?.pressed ?? false;
-      if (menuPressed && !menuButtonWasPressed) {
-        // The menu rides on the controller whose A button was pressed (the right one).
-        const menuRay = rays.find((r) => r.userData.inputSource === src);
-        if (menuRay) controllerMenu.toggle(menuRay);
-      }
-      menuButtonWasPressed = menuPressed;
     }
-    if (!rightControllerFound) menuButtonWasPressed = false;
   };
 
   // Left controller: thumbstick moves the stage relative to where you are looking; Y turns it left, X turns it right.
@@ -427,6 +406,7 @@ async function main(): Promise<void> {
     const session = renderer.xr.getSession();
     if (!session) return;
     const dead = (v: number): number => (Math.abs(v) < STICK_DEADZONE ? 0 : v);
+    if (vrDom.hovering()) return; // the laser is on a menu: the model stays put
     for (const src of session.inputSources) {
       if (src.handedness !== 'left' || !src.gamepad) continue;
       const x = dead(src.gamepad.axes[2] ?? 0);
@@ -456,6 +436,7 @@ async function main(): Promise<void> {
         stageOffset.set(dragStartOffset.x + rayPos.x - dragStart.x, 0, dragStartOffset.z + rayPos.z - dragStart.z);
         applyStage();
       }
+      vrDom.update(dt, rays);
       applyStick(dt);
       applyLeft(dt);
       applyStage(); // after all input, so the plinth rotation and offsets are applied every frame

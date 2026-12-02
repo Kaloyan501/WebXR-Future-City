@@ -1,21 +1,9 @@
 import * as THREE from 'three';
 import { Text } from 'troika-three-text';
-import { TAG_COLOR, TAG_LABEL, type Content, type Layer, type Pin } from '../content';
+import { TAG_COLOR, TAG_LABEL, type Pin } from '../content';
 import { FONT_URL } from '../scene/font';
 
-export type VrAction =
-  | { type: 'layer'; layer: Layer }
-  | { type: 'scenario'; index: number }
-  | { type: 'toggleDetails' }
-  | { type: 'closeCard' };
-
-interface VrButton {
-  mesh: THREE.Mesh;
-  material: THREE.MeshBasicMaterial;
-}
-
-const BTN_IDLE = 0x2a313c;
-const BTN_ACTIVE = 0x3b6ea8;
+export type VrAction = { type: 'toggleDetails' } | { type: 'closeCard' };
 
 export function makeText(
   str: string,
@@ -38,16 +26,11 @@ export function makeText(
 
 /**
  * In-scene UI for immersive mode (DOM overlays are not shown inside a VR session):
- * a toolbar for layers and scenarios, and a floating info card for the selected pin.
+ * a floating info card for the selected pin (the menus live in vr-dom-ui.ts).
  * Sizes here are in metres.
  */
 export class VrUI {
   readonly group = new THREE.Group();
-
-  /** Upright control panel; main.ts positions it. (The group itself stays at the origin so the card can use world coordinates.) */
-  readonly toolbar = new THREE.Group();
-  private readonly layerButtons = new Map<Layer, VrButton>();
-  private readonly scenarioButtons: VrButton[] = [];
 
   private readonly card = new THREE.Group();
   private readonly cardBg: THREE.Mesh;
@@ -59,26 +42,8 @@ export class VrUI {
   private pin: Pin | null = null;
   private showingDetails = false;
 
-  constructor(content: Content) {
+  constructor() {
     this.group.visible = false;
-
-    // Upright panel, scaled up because it floats behind the model at roughly eye height.
-    this.toolbar.scale.setScalar(1.5);
-    this.group.add(this.toolbar);
-
-    const layers: [string, Layer][] = [
-      ['Всички', 'all'],
-      ['География', 'geo'],
-      ['Биология', 'bio'],
-    ];
-    layers.forEach(([label, layer], i) => {
-      const b = this.makeButton(label, { type: 'layer', layer }, (i - 1) * 0.15, 0.03);
-      this.layerButtons.set(layer, b);
-    });
-    content.scenarios.forEach((s, i) => {
-      const x = (i - (content.scenarios.length - 1) / 2) * 0.15;
-      this.scenarioButtons.push(this.makeButton(s.label, { type: 'scenario', index: i }, x, -0.03));
-    });
 
     // Info card.
     this.cardBg = new THREE.Mesh(
@@ -113,34 +78,9 @@ export class VrUI {
     this.group.add(this.card);
   }
 
-  private makeButton(label: string, action: VrAction, x: number, y: number): VrButton {
-    const material = new THREE.MeshBasicMaterial({ color: BTN_IDLE });
-    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(0.14, 0.05), material);
-    mesh.position.set(x, y, 0);
-    mesh.userData.action = action;
-    const text = makeText(label, 0.017, 0xffffff, { anchorX: 'center', anchorY: 'middle' });
-    text.position.z = 0.002;
-    mesh.add(text);
-    this.toolbar.add(mesh);
-    return { mesh, material };
-  }
-
-  /** Everything the controller ray can currently hit in the UI. */
+  /** Everything the controller ray can currently hit in the card. */
   pickables(): THREE.Object3D[] {
-    const list: THREE.Object3D[] = [
-      ...[...this.layerButtons.values()].map((b) => b.mesh),
-      ...this.scenarioButtons.map((b) => b.mesh),
-    ];
-    if (this.card.visible) list.push(this.cardBg, this.cardClose);
-    return list;
-  }
-
-  setLayerActive(layer: Layer): void {
-    for (const [l, b] of this.layerButtons) b.material.color.setHex(l === layer ? BTN_ACTIVE : BTN_IDLE);
-  }
-
-  setScenarioActive(index: number): void {
-    this.scenarioButtons.forEach((b, i) => b.material.color.setHex(i === index ? BTN_ACTIVE : BTN_IDLE));
+    return this.card.visible ? [this.cardBg, this.cardClose] : [];
   }
 
   showCard(pin: Pin, worldPos: THREE.Vector3): void {
