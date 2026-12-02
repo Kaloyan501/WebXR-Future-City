@@ -1,0 +1,153 @@
+diff --git a/src/main.ts b/src/main.ts
+index 39a0e9e..9ef91cc 100644
+--- a/src/main.ts
++++ b/src/main.ts
+@@ -321,6 +321,10 @@ async function main(): Promise<void> {
+     scene.add(hand);
+   }
+ 
++  window.addEventListener('wheel', (e) => {
++    if (renderer.xr.isPresenting) vrDom.wheel(e.deltaY);
++  });
++
+   renderer.xr.addEventListener('sessionstart', () => {
+     vrDom.enter();
+     stageYaw = plateYaw = 0;
+diff --git a/src/ui/climate.css b/src/ui/climate.css
+index 164c0cb..cac089d 100644
+--- a/src/ui/climate.css
++++ b/src/ui/climate.css
+@@ -1510,8 +1510,3 @@ body.xr input[type='range'] {
+   accent-color: var(--green);
+   background: none;
+ }
+-
+-.xr-hover {
+-  outline: 3px solid var(--warn);
+-  outline-offset: 2px;
+-}
+diff --git a/src/xr/vr-dom-ui.ts b/src/xr/vr-dom-ui.ts
+index ce75dbf..6034894 100644
+--- a/src/xr/vr-dom-ui.ts
++++ b/src/xr/vr-dom-ui.ts
+@@ -15,7 +15,8 @@ const BTN_Y0 = 0.5; // local y (plinth centre) of the lowest button
+ const BTN_STEP = 0.088;
+ const BTN_SIZE = 0.075;
+ const MAX_TEX = 4096;
+-const MIN_REDRAW_MS = 100;
++const MIN_REDRAW_MS = 250; // a redraw blocks the main thread for a while, so never back to back
++const TEX_SCALE = 1.5; // texture pixels per CSS pixel
+ const SCROLL_SPEED = 900; // CSS px per second at full stick
+ const INTERACTIVE = 'button,input,select,summary,a[href],label,[role="button"]';
+ const SVG_PROPS = [
+@@ -75,7 +76,7 @@ class Surface {
+     const w = Math.ceil(r.width);
+     const h = Math.ceil(r.height);
+     if (w < 2 || h < 2) return;
+-    const pixelRatio = Math.min(2, MAX_TEX / h);
++    const pixelRatio = Math.min(TEX_SCALE, MAX_TEX / h);
+     fontCss ??= getFontEmbedCSS(node).catch(() => '');
+     const canvas = await toCanvas(node, {
+       width: w,
+@@ -169,7 +170,10 @@ export class VrDomUI {
+   private readonly states: RayState[] = [];
+   private leftId: string | null = null;
+   private drag: { ray: number; el: HTMLInputElement; surf: Surface } | null = null;
+-  private hoverEl: HTMLElement | null = null;
++  private readonly highlight = new THREE.Mesh(
++    new THREE.PlaneGeometry(1, 1),
++    new THREE.MeshBasicMaterial({ color: 0xe07a2e, transparent: true, opacity: 0.28, depthTest: false, toneMapped: false }),
++  );
+   private dialogNode: HTMLElement | null = null;
+   private readonly observer: MutationObserver;
+   private active = false;
+@@ -205,6 +209,8 @@ export class VrDomUI {
+     });
+     this.cog = this.makeBtn('Настройки', o.cogIcon, true, BTN_X, BTN_Y0, () => this.toggleSettings());
+ 
++    this.highlight.renderOrder = 9;
++    this.highlight.visible = false;
+     this.label.outlineWidth = 0.003;
+     this.label.outlineColor = 0x141a22;
+     this.label.visible = false;
+@@ -241,7 +247,7 @@ export class VrDomUI {
+     this.active = false;
+     document.body.classList.remove('xr');
+     this.closeAll();
+-    this.clearHover();
++    this.highlight.visible = false;
+     for (const d of this.dots) d.visible = false;
+     for (const s of [this.left.surface, this.right.surface, this.dialog]) s.dispose();
+   }
+@@ -251,6 +257,14 @@ export class VrDomUI {
+     return this.states.some((s) => s.target !== null);
+   }
+ 
++  /** Mouse wheel (emulator / desktop testing): scrolls the menu under the laser, else the open one. */
++  wheel(deltaY: number): void {
++    const hovered = this.states.find((st) => st.target?.kind === 'surface');
++    const s = hovered?.target?.kind === 'surface' ? hovered.target.surf : this.left.target === 1 ? this.left.surface : this.right.surface;
++    s.scroll += deltaY;
++    s.layout();
++  }
++
+   /** Scrolls the menu under the laser; `amount` is the stick deflection × seconds. */
+   scroll(amount: number): void {
+     for (const st of this.states) {
+@@ -321,7 +335,7 @@ export class VrDomUI {
+     for (const b of this.buttons) targets.push(b.mesh);
+     this.group.updateWorldMatrix(true, true);
+ 
+-    const found: { el: HTMLElement | null; btn: Btn | null } = { el: null, btn: null };
++    const found: { el: HTMLElement | null; btn: Btn | null; surf: Surface | null } = { el: null, btn: null, surf: null };
+     rays.forEach((ray, i) => {
+       const st = this.states[i];
+       if (!st) return;
+@@ -352,16 +366,17 @@ export class VrDomUI {
+       const node = surf.node();
+       const el = node && hit.uv ? this.elementAt(node, surf.toCss(hit.uv)) : null;
+       st.target = { kind: 'surface', surf, el };
+-      if (el && i === (this.drag?.ray ?? i)) found.el = el;
++      if (el && i === (this.drag?.ray ?? i)) {
++        found.el = el;
++        found.surf = surf;
++      }
+     });
+     if (this.drag) this.dragTo(this.drag.ray);
+ 
+     // Hover feedback: a highlight on the element (it is in the next redraw) and on the round buttons.
+-    if (found.el !== this.hoverEl) {
+-      this.clearHover();
+-      this.hoverEl = found.el;
+-      found.el?.classList.add('xr-hover');
+-    }
++    // Hover feedback is a translucent plane over the element, not a DOM change: a DOM change would
++    // re-rasterize the whole menu every time the laser crosses an element.
++    this.placeHighlight(found.el, found.surf);
+     for (const b of this.buttons) {
+       const h = b === found.btn;
+       if (b.hover !== h) {
+@@ -404,9 +419,20 @@ export class VrDomUI {
+     this.observer.takeRecords(); // our own edits are not a reason to redraw again
+   }
+ 
+-  private clearHover(): void {
+-    this.hoverEl?.classList.remove('xr-hover');
+-    this.hoverEl = null;
++  private placeHighlight(el: HTMLElement | null, surf: Surface | null): void {
++    const node = surf?.node();
++    if (!el || !surf || !node || !surf.mesh.visible) {
++      this.highlight.visible = false;
++      return;
++    }
++    const nr = node.getBoundingClientRect();
++    const r = el.getBoundingClientRect();
++    const cy = r.top - nr.top + r.height / 2 - surf.scroll;
++    if (this.highlight.parent !== surf.mesh) surf.mesh.add(this.highlight);
++    // The plane is 1×1 in its own space, so the overlay is placed in fractions of the visible window.
++    this.highlight.position.set((r.left - nr.left + r.width / 2) / surf.w - 0.5, 0.5 - cy / surf.visH, 0.001);
++    this.highlight.scale.set(r.width / surf.w, r.height / surf.visH, 1);
++    this.highlight.visible = cy > 0 && cy < surf.visH;
+   }
+ 
+   private elementAt(node: HTMLElement, p: { x: number; y: number }): HTMLElement | null {

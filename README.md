@@ -30,6 +30,14 @@ Delete the template leftovers: `src/counter.ts`, `src/assets/`.
 | `src/ui/cards-vr.ts` | In-scene VR toolbar and floating card (DOM does not show in VR). |
 | `src/xr/emulator.ts` | Dev-only emulator install. |
 | `src/main.ts` | Renderer, isometric camera, picking, XR input, VR placement. |
+| `content/climate-scenarios.json` | The five ready-made climate scenarios behind "Зареди сценарий" (temperature, humidity, wind, AQI, UV, water, land, energy). |
+| `content/meals.json`, `diseases.json`, `species.json`, `methods.json`, `foods.json` | Text and numbers for the Град 2100 sections (menus and nutrition, disease risks, species, ways to grow food, nutrients). Edit these, not the code. |
+| `src/climate/` | Climate settings: state, level words, scenarios, background maths, transitions, sunlight and haze. Pure code with tests in `tests/climate/` (`node --test 'tests/climate/*.test.ts'`). |
+| `src/ui/climate-page.ts` | Град 2100 page over the 3D city: top bar, section column, settings panel, bar toggles, presentation mode. Moves the existing title, layer buttons, sea-level slider and card into that layout. |
+| `src/ui/sections/` | The seven Град 2100 sections. `src/ui/vr-climate-menu.ts` is the climate panel in the A-button controller menu. |
+| `src/scene/weather.ts`, `weather3d.ts` | Climate on the 3D model: sunlight, haze, rain, snow, clouds, wind, smog and steam (also in VR). |
+| `src/scene/water.ts` | Lakes and reservoirs in the placed models fill up and dry out with "Налична вода". |
+| `src/ui/sky.ts` | Sky colour behind the 3D city. |
 
 ## Notes
 
@@ -58,6 +66,7 @@ Models are GLB files in `public/models/`, listed under `placements` in `content/
 - A multi-tile model stands on the highest terrain tile under its footprint.
 - A model that is missing, broken or outside the grid is skipped with a console warning; the rest still load.
 - Compress for the Quest: `npx gltf-transform optimize in.glb public/models/out.glb --compress meshopt --texture-compress webp` (meshopt is decoded automatically).
+- Lakes and reservoirs fill up and dry out with "Налична вода": name the water part `Lake…`, `Reservoir…`, `Езеро…` or `Язовир…`, or give it the custom property `water` = `lake`. Nothing else in the model is touched.
 
 ## Changing the grid size
 
