@@ -9,19 +9,27 @@
     { "label": "+50 години", "year": 2076, "waterLevel": 0.6 },
     { "label": "+100 години", "year": 2126, "waterLevel": 0.95 }
   ],
-  "placements": [
-    { "model": "models/nuclear.glb", "tile": [-5, -5], "pin": 1 },
-    { "model": "models/nuclear.glb", "tile": [-4, -4] },
-    { "model": "models/nuclear.glb", "tile": [-3, -3] },
-    { "model": "models/nuclear.glb", "tile": [-2, -2] },
-    { "model": "models/nuclear.glb", "tile": [-1, -1] },
-    { "model": "models/nuclear.glb", "tile": [0, 0] },
-    { "model": "models/nuclear.glb", "tile": [1, 1] },
-    { "model": "models/nuclear.glb", "tile": [2, 2] },
-    { "model": "models/nuclear.glb", "tile": [3, 3] },
-    { "model": "models/nuclear.glb", "tile": [4, 4] },
-    { "model": "models/nuclear.glb", "tile": [5, 5] }
-  ],
+
+
+"placements": [
+  { "model": "models/tile_x0000_y0003__cx-60.000000_cy+60.000000_cz+0.256014.glb", "tile": [-5, -5] },
+  { "model": "models/tile_x0001_y0003__cx-0.000002_cy+60.000000_cz+0.256011.glb", "tile": [-4, -5] },
+  { "model": "models/tile_x0002_y0003__cx+60.000004_cy+60.000000_cz+0.256011.glb", "tile": [-3, -5] },
+  { "model": "models/tile_x0003_y0002__cx+120.000000_cy+0.000000_cz-4.957274.glb", "tile": [-2, -4] },
+
+  { "model": "models/tile_x0000_y0002__cx-60.000000_cy+0.000002_cz+0.256011.glb", "tile": [-5, -4] },
+  { "model": "models/tile_x0001_y0002__cx+0.000000_cy+0.000000_cz-6.003097.glb", "tile": [-4, -4] },
+  { "model": "models/tile_x0002_y0002__cx+60.010647_cy-0.000002_cz-6.690702.glb", "tile": [-3, -4] },
+  { "model": "models/tile_x0003_y0001__cx+120.000000_cy-59.981689_cz-5.791876.glb", "tile": [-2, -3] },
+
+  { "model": "models/tile_x0001_y0001__cx-0.000002_cy-60.000000_cz-9.854301.glb", "tile": [-4, -3] },
+  { "model": "models/tile_x0002_y0001__cx+60.046608_cy-59.981689_cz-19.804163.glb", "tile": [-3, -3] },
+
+  { "model": "models/tile_x0001_y0000__cx+0.000000_cy-119.990913_cz-9.078656.glb", "tile": [-4, -2] },
+  { "model": "models/tile_x0002_y0000__cx+59.995239_cy-119.990913_cz-11.497475.glb", "tile": [-3, -2] },
+  { "model": "models/tile_x0003_y0000__cx+120.000000_cy-120.000000_cz-4.042190.glb", "tile": [-2, -2] }
+]
+,
   "pins": [
     {
       "id": 1,
